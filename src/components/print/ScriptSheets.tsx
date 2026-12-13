@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { toPageWordNumber } from "@/lib/editor/numberToWords";
+import { contLabelText, describeSheets, pageHeadingText, sheetsFromJSON, type SheetInfo } from "@/lib/editor/pageGroups";
 import type { JSONNode } from "@/lib/editor/serialize";
 
 // Static, server-rendered "print" of a script: the same sheet geometry the
@@ -83,28 +83,35 @@ function Panel({ node, panelNo }: { node: JSONNode; panelNo: number }) {
 
 function PageSheet({
   node,
-  pageNo,
+  info,
   renderPageOverlay,
 }: {
   node: JSONNode;
-  pageNo: number;
+  info: SheetInfo;
   renderPageOverlay?: (pageNo: number) => ReactNode;
 }) {
   const children = node.content ?? [];
-  const panelCount = children.filter((c) => c.type === "panel").length;
-  const heading = `${toPageWordNumber(pageNo)} (${panelCount} Panel${panelCount === 1 ? "" : "s"})`;
+  const pageNo = info.pageNo ?? 1;
+  const isCont = info.kind === "cont";
   // Precompute each panel's sequential number (1-based, panels only) so the map
   // below reads a stable value per index instead of mutating a counter mid-render.
+  // A continuation sheet carries on from the panels on its page's earlier sheets.
   const panelNumbers = new Map<number, number>();
   children.forEach((child, i) => {
-    if (child.type === "panel") panelNumbers.set(i, panelNumbers.size + 1);
+    if (child.type === "panel") panelNumbers.set(i, info.panelOffset + panelNumbers.size + 1);
   });
   return (
-    <section className="px-page">
+    // A continuation sheet is its own class, not .px-page: the read view counts
+    // .px-page sheets as comic pages (and pins anchor to a page's first sheet).
+    <section className={isCont ? "px-cont-page" : "px-page"}>
       {/* An optional overlay for the read view's reference pins. The sheet is
           position:relative, so the overlay lays over the page by x/y. */}
-      {renderPageOverlay?.(pageNo)}
-      <div className="px-page-heading">{heading}</div>
+      {!isCont && renderPageOverlay?.(pageNo)}
+      {isCont ? (
+        <div className="px-cont-label">{contLabelText(pageNo)}</div>
+      ) : (
+        <div className="px-page-heading">{pageHeadingText(pageNo, info.groupPanels)}</div>
+      )}
       <div className="px-page-body">
         {children.map((child, i) => {
           if (child.type === "note") {
@@ -180,13 +187,9 @@ export function ScriptSheets({
   renderPageOverlay?: (pageNo: number) => ReactNode;
 }) {
   const pages = doc.content ?? [];
-  // Freeform (blank) pages sit in the flow but are skipped by page numbering, so
-  // script pages get their own 1-based number. Precompute per index rather than
-  // mutating a counter mid-render.
-  const scriptPageNumbers = new Map<number, number>();
-  pages.forEach((node, i) => {
-    if (node.type !== "freeformPage") scriptPageNumbers.set(i, scriptPageNumbers.size + 1);
-  });
+  // Freeform (blank) pages and continuation sheets sit in the flow but are
+  // skipped by page numbering (see pageGroups.ts).
+  const infos = describeSheets(sheetsFromJSON(pages));
   return (
     <div className="px-doc">
       <Cover {...meta} />
@@ -194,7 +197,7 @@ export function ScriptSheets({
         if (node.type === "freeformPage") {
           return <FreeformSheet key={i} node={node} />;
         }
-        return <PageSheet key={i} node={node} pageNo={scriptPageNumbers.get(i)!} renderPageOverlay={renderPageOverlay} />;
+        return <PageSheet key={i} node={node} info={infos[i]} renderPageOverlay={renderPageOverlay} />;
       })}
     </div>
   );

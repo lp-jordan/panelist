@@ -105,6 +105,10 @@ export async function duplicateScript(formData: FormData) {
       pages: {
         create: original.pages.map((page) => ({
           order: page.order,
+          // Carry the page's kind and break flag, or blank pages and
+          // continuation sheets come back as ordinary numbered pages.
+          kind: page.kind,
+          manualBreak: page.manualBreak,
           items: {
             create: page.items.map((item) => ({
               order: item.order,

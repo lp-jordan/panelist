@@ -6,8 +6,8 @@
 //
 // The layout mirrors src/components/print/ScriptSheets.tsx (the CSS/print
 // version) as closely as react-pdf's box model allows: one physical page per
-// stored editor page, so page numbers, headings and panel numbering match what
-// the editor shows. Typography uses the built-in Helvetica family (no embedded
+// stored editor sheet (continuation sheets included), so page numbers,
+// headings and panel numbering match what the editor shows. Typography uses the built-in Helvetica family (no embedded
 // font file) — letterforms differ slightly from the app's Verdana, but wrapping
 // is deterministic everywhere.
 //
@@ -23,7 +23,7 @@ import {
   Font,
   pdf,
 } from "@react-pdf/renderer";
-import { toPageWordNumber } from "@/lib/editor/numberToWords";
+import { contLabelText, describeSheets, pageHeadingText, sheetsFromJSON, type SheetInfo } from "@/lib/editor/pageGroups";
 
 // The app renders scripts in Verdana, which is proprietary and can't be embedded
 // in a distributed PDF. DejaVu Sans is a free, metric-similar humanist sans (wide
@@ -93,6 +93,18 @@ const styles = StyleSheet.create({
     lineHeight: 1.2,
     textDecoration: "underline",
     marginBottom: 12, // 1rem
+  },
+  // A continuation sheet's small label, up in the top-right margin (mirrors
+  // print.css .px-cont-label): 0.5in down, flush with the 1in right margin.
+  contLabel: {
+    position: "absolute",
+    top: 36,
+    right: MARGIN,
+    fontFamily: FONT,
+    fontWeight: "bold",
+    fontSize: 8.6, // 0.8em
+    lineHeight: 1.2,
+    color: "#666",
   },
   // NB: react-pdf resolves lineHeight against the default 18pt (not the
   // inherited page fontSize) for a Text inside a View, so every text style that
@@ -215,19 +227,23 @@ function PanelBlock({ node, panelNo }: { node: Node; panelNo: number }) {
   );
 }
 
-function ScriptPageView({ node, pageNo }: { node: Node; pageNo: number }) {
+function ScriptPageView({ node, info }: { node: Node; info: SheetInfo }) {
   const children = node.content ?? [];
-  const panelCount = children.filter((c) => c.type === "panel").length;
-  const heading = `${toPageWordNumber(pageNo)} (${panelCount} Panel${panelCount === 1 ? "" : "s"})`;
-  // Sequential panel numbers within this page, precomputed per index so the map
-  // reads a stable value instead of mutating a counter mid-render.
+  const pageNo = info.pageNo ?? 1;
+  // Sequential panel numbers, precomputed per index so the map reads a stable
+  // value instead of mutating a counter mid-render. A continuation sheet carries
+  // on from the panels on its page's earlier sheets.
   const panelNumbers = new Map<number, number>();
   children.forEach((child, i) => {
-    if (child.type === "panel") panelNumbers.set(i, panelNumbers.size + 1);
+    if (child.type === "panel") panelNumbers.set(i, info.panelOffset + panelNumbers.size + 1);
   });
   return (
     <Page size="LETTER" style={styles.page}>
-      <Text style={styles.heading}>{heading}</Text>
+      {info.kind === "cont" ? (
+        <Text style={styles.contLabel} fixed>{contLabelText(pageNo)}</Text>
+      ) : (
+        <Text style={styles.heading}>{pageHeadingText(pageNo, info.groupPanels)}</Text>
+      )}
       {children.map((child, i) => {
         if (child.type === "note") {
           return (
@@ -279,12 +295,9 @@ function CoverView({ meta }: { meta: ScriptPdfMeta }) {
 
 export function ScriptDocument({ doc, meta }: { doc: Node; meta: ScriptPdfMeta }) {
   const pages = doc.content ?? [];
-  // Script pages get a 1-based number; freeform pages are skipped by numbering.
-  // Precomputed per index rather than mutating a counter mid-render.
-  const scriptPageNumbers = new Map<number, number>();
-  pages.forEach((node, i) => {
-    if (node.type !== "freeformPage") scriptPageNumbers.set(i, scriptPageNumbers.size + 1);
-  });
+  // Comic pages get a 1-based number; freeform pages and continuation sheets
+  // are skipped by numbering (see pageGroups.ts).
+  const infos = describeSheets(sheetsFromJSON(pages));
   return (
     <Document title={meta.title || "Script"}>
       <CoverView meta={meta} />
@@ -292,7 +305,7 @@ export function ScriptDocument({ doc, meta }: { doc: Node; meta: ScriptPdfMeta }
         if (node.type === "freeformPage") {
           return <FreeformPageView key={i} node={node} />;
         }
-        return <ScriptPageView key={i} node={node} pageNo={scriptPageNumbers.get(i)!} />;
+        return <ScriptPageView key={i} node={node} info={infos[i]} />;
       })}
     </Document>
   );

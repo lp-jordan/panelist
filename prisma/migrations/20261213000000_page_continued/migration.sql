@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "PageKind" ADD VALUE 'CONTINUED';

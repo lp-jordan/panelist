@@ -2,11 +2,16 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode } from "@tiptap/pm/model";
+import { describeSheets, sheetsFromPM } from "./pageGroups";
 
-// Auto-pagination: keep every page a physical sheet by spilling content that
-// overflows one sheet onto the next page (creating pages as needed), and
-// pulling content back up when a deletion leaves room — so pages fill and empty
-// like a real document instead of the sheet stretching past 11in.
+// Auto-pagination: keep every sheet physical by spilling content that
+// overflows one sheet onto a *continuation* sheet of the same comic page
+// (created as needed), and pulling it back up when a deletion leaves room — so
+// sheets fill and empty like a real document instead of stretching past 11in.
+//
+// Overflow never lands on the next comic page: a continuation (page attr
+// `continued`, see pageGroups.ts) takes no page number, so a long page five
+// never renumbers page six onward or moves panels into it.
 //
 // The reflow is measurement-based (a sheet's true rendered height only exists at
 // runtime), so it runs from the plugin's `view.update`, one structural move per
@@ -17,9 +22,12 @@ const paginationKey = new PluginKey("autoPaginate");
 
 // A move the plugin decides to make, resolved against the current document.
 type Move =
-  | { kind: "push"; panelPos: number; panelSize: number; pageEnd: number; nextPageContentStart: number | null }
+  | { kind: "push"; panelPos: number; panelSize: number; pageEnd: number; contContentStart: number | null }
   | { kind: "pull"; panelPos: number; panelSize: number; intoPageContentEnd: number }
-  | { kind: "dropEmptyPage"; pagePos: number; pageSize: number };
+  // promoteNext: the dropped sheet heads a comic page whose continuation
+  // follows it, so that continuation becomes the page's head instead of
+  // silently joining the page before.
+  | { kind: "dropEmptyPage"; pagePos: number; pageSize: number; promoteNext: boolean };
 
 // Small slack so sub-pixel rounding doesn't read as overflow.
 const EPSILON = 2;
@@ -79,16 +87,23 @@ function decideMove(view: EditorView): Move | null {
   //   - never the last remaining script page: numbering/pagination/outline all
   //     assume one exists, and the schema forbids a doc with zero pages.
   // This runs even in the fluid phone layout, since it's purely structural.
+  const infos = describeSheets(sheetsFromPM(state.doc));
+  const nextIsCont = (index: number) => infos[index + 1]?.kind === "cont";
   let scriptPageCount = 0;
   state.doc.forEach((node) => {
     if (node.type.name === "page") scriptPageCount++;
   });
   if (scriptPageCount > 1) {
     let emptyPage: Move | null = null;
-    state.doc.forEach((node, offset) => {
+    state.doc.forEach((node, offset, index) => {
       if (emptyPage) return;
       if (node.type.name === "page" && node.childCount === 0) {
-        emptyPage = { kind: "dropEmptyPage", pagePos: offset, pageSize: node.nodeSize };
+        emptyPage = {
+          kind: "dropEmptyPage",
+          pagePos: offset,
+          pageSize: node.nodeSize,
+          promoteNext: infos[index]?.kind === "page" && nextIsCont(index),
+        };
       }
     });
     if (emptyPage) return emptyPage;
@@ -105,12 +120,13 @@ function decideMove(view: EditorView): Move | null {
   const firstMetrics = measurePage(pageEls[0]);
   if (firstMetrics.usable < 200) return null; // fluid/phone layout — leave pages alone
 
-  // Walk the pages with their document positions.
-  const pages: { node: PMNode; pos: number; el: HTMLElement }[] = [];
+  // Walk the script sheets with their document positions and top-level index
+  // (the index into `infos`, which also counts blank pages).
+  const pages: { node: PMNode; pos: number; el: HTMLElement; index: number }[] = [];
   let i = 0;
-  state.doc.forEach((node, offset) => {
+  state.doc.forEach((node, offset, index) => {
     if (node.type.name === "page") {
-      pages.push({ node, pos: offset, el: pageEls[i] });
+      pages.push({ node, pos: offset, el: pageEls[i], index });
       i++;
     }
   });
@@ -134,35 +150,34 @@ function decideMove(view: EditorView): Move | null {
       });
       if (panels.length <= 1) continue; // nothing safe to move
 
+      // Spill onto this page's own continuation sheet — the one right after it,
+      // if there is one — never onto the next comic page.
       const last = panels[panels.length - 1];
       const next = pages[p + 1] ?? null;
+      const cont = next && nextIsCont(page.index) ? next : null;
       return {
         kind: "push",
         panelPos: last.pos,
         panelSize: last.node.nodeSize,
         pageEnd: page.pos + page.node.nodeSize,
-        nextPageContentStart: next ? next.pos + 1 : null,
+        contContentStart: cont ? cont.pos + 1 : null,
       };
     }
 
-    // Not overflowing: can we pull the next page's first panel up to fill space?
+    // Not overflowing: can we pull the continuation's first panel back up?
+    // Only ever from a continuation of this same page. Pulling exists to undo
+    // an overflow spill, so a real comic page — whether the writer started it
+    // or it predates continuations — is a hard boundary and never gives up its
+    // panels to the page before it.
+    if (!nextIsCont(page.index)) continue;
     const next = pages[p + 1];
     if (!next) continue;
-
-    // Never pull content up across a break the writer made themselves. Pulling
-    // exists only to undo an *overflow* spill, so a deliberate "New page" (or
-    // Ctrl+Enter) is a hard boundary: its panels stay on it even when this page
-    // has room, and even after they add more panels. Without this, back-fill
-    // reclaims the new page's first panel the moment there's space — the "typing
-    // into a new page collapses it into the previous one" bug. The flag is
-    // persisted (Page.manualBreak), so the boundary survives save/reload.
-    if (next.node.attrs.manualBreak) continue;
 
     const nextFirstPanelEl = next.el.querySelector<HTMLElement>(".sx-panel");
     if (!nextFirstPanelEl) {
       // Next page has no panels left — fold the empty sheet away.
       if (next.node.childCount === 0) {
-        return { kind: "dropEmptyPage", pagePos: next.pos, pageSize: next.node.nodeSize };
+        return { kind: "dropEmptyPage", pagePos: next.pos, pageSize: next.node.nodeSize, promoteNext: false };
       }
       continue;
     }
@@ -213,6 +228,12 @@ function applyMove(view: EditorView, move: Move): boolean {
 
   if (move.kind === "dropEmptyPage") {
     tr.delete(move.pagePos, move.pagePos + move.pageSize);
+    if (move.promoteNext) {
+      const promoted = tr.doc.nodeAt(move.pagePos);
+      if (promoted && promoted.type.name === "page") {
+        tr.setNodeMarkup(move.pagePos, undefined, { ...promoted.attrs, continued: false });
+      }
+    }
     view.dispatch(tr);
     return true;
   }
@@ -228,12 +249,13 @@ function applyMove(view: EditorView, move: Move): boolean {
 
   let panelOpenPos: number;
   if (move.kind === "push") {
-    if (move.nextPageContentStart != null) {
-      panelOpenPos = tr.mapping.map(move.nextPageContentStart);
+    if (move.contContentStart != null) {
+      panelOpenPos = tr.mapping.map(move.contContentStart);
       tr.insert(panelOpenPos, panelNode);
     } else {
-      // No next page — wrap the panel in a fresh sheet appended after this one.
-      const newPage = schema.nodes.page.create(null, panelNode);
+      // No continuation yet — wrap the panel in a fresh continuation sheet
+      // right after this one.
+      const newPage = schema.nodes.page.create({ continued: true }, panelNode);
       const insertAt = tr.mapping.map(move.pageEnd);
       tr.insert(insertAt, newPage);
       panelOpenPos = insertAt + 1; // one past the new page's opening token
