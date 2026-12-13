@@ -1613,6 +1613,7 @@ span.ref-linktile {
 }
 
 .rc-stage .px-page,
+.rc-stage .px-cont-page,
 .rc-stage .px-freeform-page,
 .rc-stage .px-cover {
   box-shadow: var(--shadow-paper);

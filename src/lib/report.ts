@@ -1,4 +1,5 @@
 import type { JSONNode } from "@/lib/editor/serialize";
+import { describeSheets, sheetsFromJSON } from "@/lib/editor/pageGroups";
 
 // Read-only analytics computed from a script's Tiptap document JSON (the same
 // shape scriptToDocJSON produces). Pure and dependency-free so it can run on the
@@ -74,14 +75,19 @@ export function computeScriptReport(doc: JSONNode): ScriptReport {
   let dialogueWords = 0;
   let totalWords = 0;
 
-  for (const page of pages) {
+  // A continuation sheet is more of the comic page before it, so its panels,
+  // lines and words fold into that page's stats rather than counting as a page.
+  const infos = describeSheets(sheetsFromJSON(pages));
+
+  pages.forEach((page, sheetIndex) => {
     if (page.type === "freeformPage") {
       documentPages += 1;
       for (const para of page.content ?? []) totalWords += countWords(inlineText(para.content));
-      continue;
+      return;
     }
 
-    scriptPageNo += 1;
+    const isCont = infos[sheetIndex]?.kind === "cont" && perPage.length > 0;
+    if (!isCont) scriptPageNo += 1;
     const children = page.content ?? [];
     let pagePanels = 0;
     let pageDialogueLines = 0;
@@ -127,15 +133,22 @@ export function computeScriptReport(doc: JSONNode): ScriptReport {
           stat.lines += 1;
           stat.words += words;
           stat._pages.add(scriptPageNo);
-          stat._panels.add(`${scriptPageNo}:${panelIndex}`);
+          stat._panels.add(`${sheetIndex}:${panelIndex}`);
           stat.firstPage = Math.min(stat.firstPage, scriptPageNo);
           stat.lastPage = Math.max(stat.lastPage, scriptPageNo);
         }
       }
     });
 
-    perPage.push({ page: scriptPageNo, panels: pagePanels, dialogueLines: pageDialogueLines, words: pageWords });
-  }
+    if (isCont) {
+      const last = perPage[perPage.length - 1];
+      last.panels += pagePanels;
+      last.dialogueLines += pageDialogueLines;
+      last.words += pageWords;
+    } else {
+      perPage.push({ page: scriptPageNo, panels: pagePanels, dialogueLines: pageDialogueLines, words: pageWords });
+    }
+  });
 
   const characters: CharacterStat[] = [...charMap.values()]
     .map((c) => ({ name: c.name, lines: c.lines, words: c.words, panels: c._panels.size, pages: c._pages.size, firstPage: c.firstPage, lastPage: c.lastPage }))

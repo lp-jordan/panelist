@@ -3,6 +3,7 @@ import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { findAncestorPos } from "./positions";
+import { describeSheets, pageUnits, sheetsFromPM, unitIndexOf, type PageUnit } from "./pageGroups";
 
 // Swaps the node starting at `childPos` with its previous (-1) or next (+1)
 // sibling by rebuilding the parent's content in one step — simpler and less
@@ -194,28 +195,35 @@ export function insertPanelAfterCurrent(editor: Editor) {
   });
 }
 
-// Removes the page whose node starts at `pagePos`. Refuses to delete the last
-// remaining page — the schema requires at least one — returning false so the
-// caller can leave the UI untouched. The caret lands near the deletion point.
-export function deletePageAt(editor: Editor, pagePos: number): boolean {
+// Top-level positions: where each sheet starts, plus the doc's end.
+function sheetStarts(doc: PMNode): number[] {
+  const starts: number[] = [];
+  doc.forEach((_node, offset) => starts.push(offset));
+  starts.push(doc.content.size);
+  return starts;
+}
+
+function unitsOf(doc: PMNode): PageUnit[] {
+  return pageUnits(describeSheets(sheetsFromPM(doc)));
+}
+
+// Removes the single sheet starting at `pagePos` (an emptied panel page, say)
+// and lands the caret near it. If that sheet heads a comic page whose
+// continuation follows, the continuation becomes the page's head in the same
+// step — otherwise it would quietly join the page before.
+export function deleteSheetAndFocus(editor: Editor, pagePos: number): boolean {
   const { state } = editor;
   const node = state.doc.resolve(pagePos).nodeAfter;
-  if (!node || (node.type.name !== "page" && node.type.name !== "freeformPage")) return false;
-
-  // Never leave the document empty, and always keep at least one script page —
-  // numbering, pagination and the page outline all assume one exists. A blank
-  // page can be removed freely as long as something remains.
-  if (state.doc.childCount <= 1) return false;
-  if (node.type.name === "page") {
-    let scriptPages = 0;
-    state.doc.forEach((child) => {
-      if (child.type.name === "page") scriptPages++;
-    });
-    if (scriptPages <= 1) return false;
-  }
-
+  if (!node) return false;
+  const index = state.doc.resolve(pagePos).index();
+  const infos = describeSheets(sheetsFromPM(state.doc));
+  const promote = infos[index]?.kind === "page" && infos[index + 1]?.kind === "cont";
   try {
     const tr = state.tr.delete(pagePos, pagePos + node.nodeSize);
+    if (promote) {
+      const next = tr.doc.nodeAt(pagePos);
+      if (next) tr.setNodeMarkup(pagePos, undefined, { ...next.attrs, continued: false });
+    }
     const at = Math.max(0, Math.min(pagePos, tr.doc.content.size));
     tr.setSelection(TextSelection.near(tr.doc.resolve(at), -1));
     editor.view.dispatch(tr);
@@ -226,19 +234,57 @@ export function deletePageAt(editor: Editor, pagePos: number): boolean {
   }
 }
 
-// Reorders the top-level pages by moving the page at `fromIndex` to sit at
-// `toIndex`, rebuilding the doc's page list in one transaction — mirrors
-// moveSibling but operates on the document's own top-level children.
+// Removes the page whose node starts at `pagePos` — a comic page goes with all
+// of its continuation sheets. Refuses to delete the last remaining comic page —
+// the schema requires at least one — returning false so the caller can leave
+// the UI untouched. The caret lands near the deletion point.
+export function deletePageAt(editor: Editor, pagePos: number): boolean {
+  const { state } = editor;
+  const node = state.doc.resolve(pagePos).nodeAfter;
+  if (!node || (node.type.name !== "page" && node.type.name !== "freeformPage")) return false;
+
+  const infos = describeSheets(sheetsFromPM(state.doc));
+  const units = pageUnits(infos);
+  const unit = units[unitIndexOf(units, state.doc.resolve(pagePos).index())];
+  if (!unit) return false;
+
+  // Never leave the document empty, and always keep at least one comic page —
+  // numbering, pagination and the page outline all assume one exists. A blank
+  // page can be removed freely as long as something remains.
+  if (units.length <= 1) return false;
+  if (infos[unit.start].kind !== "freeform") {
+    const comicPages = units.filter((u) => infos[u.start].kind !== "freeform").length;
+    if (comicPages <= 1) return false;
+  }
+
+  const starts = sheetStarts(state.doc);
+  const from = starts[unit.start];
+  const to = starts[unit.end];
+  pagePos = from;
+
+  try {
+    const tr = state.tr.delete(from, to);
+    const at = Math.max(0, Math.min(pagePos, tr.doc.content.size));
+    tr.setSelection(TextSelection.near(tr.doc.resolve(at), -1));
+    editor.view.dispatch(tr);
+    editor.view.focus();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Reorders the document by moving page `fromIndex` to sit at `toIndex`,
+// rebuilding the top level in one transaction. Indices count *pages* as the
+// outline lists them — a comic page together with its continuation sheets, or
+// a blank page — so a page always travels with its continuations.
 export function movePage(editor: Editor, fromIndex: number, toIndex: number) {
   const { state } = editor;
-  // Reorder across every top-level sheet — script pages and freeform (blank)
-  // pages alike — so the outline's drag-to-reorder keeps blank pages in place
-  // rather than dropping them. The doc has no other top-level node types, so
-  // the outline's array index lines up 1:1 with these.
-  const pages: PMNode[] = [];
+  const sheets: PMNode[] = [];
   state.doc.forEach((node) => {
-    pages.push(node);
+    sheets.push(node);
   });
+  const pages: PMNode[][] = unitsOf(state.doc).map((u) => sheets.slice(u.start, u.end));
   if (
     fromIndex < 0 ||
     fromIndex >= pages.length ||
@@ -249,7 +295,9 @@ export function movePage(editor: Editor, fromIndex: number, toIndex: number) {
     return;
   }
 
-  let [moved] = pages.splice(fromIndex, 1);
+  const [movedUnit] = pages.splice(fromIndex, 1);
+  let [moved] = movedUnit;
+  const rest = movedUnit.slice(1);
   // Deliberately repositioning a script page makes it a hard boundary: mark it
   // manualBreak so auto-pagination never pulls its content back onto the page it
   // now follows. Without this, dropping a page after one with spare room lets
@@ -259,10 +307,10 @@ export function movePage(editor: Editor, fromIndex: number, toIndex: number) {
   if (moved.type.name === "page" && !moved.attrs.manualBreak) {
     moved = moved.type.create({ ...moved.attrs, manualBreak: true }, moved.content, moved.marks);
   }
-  pages.splice(toIndex, 0, moved);
+  pages.splice(toIndex, 0, [moved, ...rest]);
 
   try {
-    const tr = state.tr.replaceWith(0, state.doc.content.size, Fragment.fromArray(pages));
+    const tr = state.tr.replaceWith(0, state.doc.content.size, Fragment.fromArray(pages.flat()));
     editor.view.dispatch(tr);
     editor.view.focus();
   } catch {
@@ -359,10 +407,13 @@ export function insertBlankPage(editor: Editor) {
     findAncestorPos(state, state.selection.$from.pos, "page") ??
     findAncestorPos(state, state.selection.$from.pos, "freeformPage");
 
+  // After the whole current page, continuation sheets included — a blank page
+  // dropped between a page and its continuation would cut the two apart.
   let insertAt = state.doc.content.size;
   if (currentPos != null) {
-    const node = state.doc.resolve(currentPos).nodeAfter;
-    if (node) insertAt = currentPos + node.nodeSize;
+    const units = unitsOf(state.doc);
+    const unit = units[unitIndexOf(units, state.doc.resolve(currentPos).index())];
+    if (unit) insertAt = sheetStarts(state.doc)[unit.end];
   }
 
   insertNodeAndFocus(editor, insertAt, {
@@ -431,7 +482,7 @@ export function deleteBlockAt(editor: Editor, blockPos: number): boolean {
   // The block is the page's only content, so remove the page too — unless it's
   // the last remaining page.
   if (pagePos == null || !pageNode || state.doc.childCount <= 1) return false;
-  return deleteRangeAndFocusNear(editor, pagePos, pagePos + pageNode.nodeSize, -1);
+  return deleteSheetAndFocus(editor, pagePos);
 }
 
 // "Double Enter" — pressing Enter on a dialogue/caption/SFX line that was left

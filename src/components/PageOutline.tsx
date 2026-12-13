@@ -6,10 +6,13 @@ import { TextSelection } from "@tiptap/pm/state";
 import { toPageWordNumber } from "@/lib/editor/numberToWords";
 import { insertPage, insertBlankPage, deletePageAt, movePage } from "@/lib/editor/commands";
 import { Portal } from "@/components/ui/Portal";
+import { describeSheets, pageUnits, sheetsFromPM, unitIndexOf } from "@/lib/editor/pageGroups";
 
-// `index` is the top-level child index in the document (script and blank pages
-// share the sequence). `pageNumber` is the 1-based number shown for script
-// pages; blank pages carry null — they're skipped by numbering.
+// One entry per page as the writer thinks of it: a comic page together with
+// its continuation sheets (listed once, never separately), or a blank page.
+// `index` is that page's position in the list — what movePage takes. `pos` is
+// where its first sheet starts. `pageNumber` is the 1-based number shown for
+// comic pages; blank pages carry null — they're skipped by numbering.
 type PageEntry = {
   index: number;
   pos: number;
@@ -21,21 +24,16 @@ type PageEntry = {
 // Reads the current list of pages straight from the document. Cheap enough to
 // run on every transaction — a script is a handful of pages, not thousands.
 function readPages(editor: Editor): PageEntry[] {
-  const pages: PageEntry[] = [];
-  let pageNumber = 0;
-  editor.state.doc.forEach((node, offset, index) => {
-    if (node.type.name === "page") {
-      pageNumber++;
-      let panelCount = 0;
-      node.forEach((child) => {
-        if (child.type.name === "panel") panelCount++;
-      });
-      pages.push({ index, pos: offset, kind: "page", pageNumber, panelCount });
-    } else if (node.type.name === "freeformPage") {
-      pages.push({ index, pos: offset, kind: "freeform", pageNumber: null, panelCount: 0 });
-    }
+  const { doc } = editor.state;
+  const infos = describeSheets(sheetsFromPM(doc));
+  const starts: number[] = [];
+  doc.forEach((_node, offset) => starts.push(offset));
+  return pageUnits(infos).map((unit, index): PageEntry => {
+    const info = infos[unit.start];
+    return info.kind === "freeform"
+      ? { index, pos: starts[unit.start], kind: "freeform", pageNumber: null, panelCount: 0 }
+      : { index, pos: starts[unit.start], kind: "page", pageNumber: info.pageNo, panelCount: info.groupPanels };
   });
-  return pages;
 }
 
 // Scrolls the window so as much of the page as possible is on screen: a page
@@ -59,14 +57,16 @@ function framePageInView(el: HTMLElement) {
   window.scrollTo({ top: Math.max(0, target), behavior: reduce ? "auto" : "smooth" });
 }
 
-// Which page the caret is currently in, by index — so the outline can mark it.
+// Which page the caret is currently in, by outline index — so the outline can
+// mark it. A caret on a continuation sheet marks the page it continues.
 function activePageIndex(editor: Editor): number {
-  const { from } = editor.state.selection;
-  let active = 0;
-  editor.state.doc.forEach((node, offset, index) => {
-    if ((node.type.name === "page" || node.type.name === "freeformPage") && from >= offset) active = index;
+  const { doc, selection } = editor.state;
+  let sheet = 0;
+  doc.forEach((_node, offset, index) => {
+    if (selection.from >= offset) sheet = index;
   });
-  return active;
+  const units = pageUnits(describeSheets(sheetsFromPM(doc)));
+  return Math.max(0, unitIndexOf(units, sheet));
 }
 
 /**

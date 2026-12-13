@@ -38,6 +38,7 @@
    engines emit a trailing blank page, so the ~0.1in slack lets each sheet
    break cleanly to the next. */
 .px-page,
+.px-cont-page,
 .px-freeform-page,
 .px-cover {
   box-sizing: border-box;
@@ -80,6 +81,18 @@
   font-size: 1.6em;
   line-height: 1.2;
   margin-bottom: 1rem;
+}
+
+/* A continuation sheet (more of the page before it) has no heading, just a
+   small label up in the top-right margin. */
+.px-cont-label {
+  position: absolute;
+  top: 0.5in;
+  right: 1in;
+  font-size: 0.8em;
+  line-height: 1.2;
+  font-weight: bold;
+  color: #666;
 }
 
 .px-page-body {
@@ -226,6 +239,7 @@
   }
 
   .px-page,
+  .px-cont-page,
   .px-freeform-page,
   .px-cover {
     box-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);

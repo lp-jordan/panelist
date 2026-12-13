@@ -1,7 +1,7 @@
 import { Node, Extension, mergeAttributes, type Editor } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
-import { toPageWordNumber } from "./numberToWords";
-import { pageIndexAt, panelCountInPage, panelNumberAt, findAncestorPos } from "./positions";
+import { sheetInfoAt, panelNumberAt, findAncestorPos } from "./positions";
+import { contLabelText, pageHeadingText } from "./pageGroups";
 import { deleteRangeAndFocusNear, endPanelFromEmptyLine } from "./commands";
 
 // These node views are plain DOM, not React. The panel/line labels ("Panel 1:",
@@ -67,7 +67,7 @@ export const ScriptDocument = Node.create({
 // A plain document page: paragraphs with the standard bold/italic marks, no
 // panel scaffolding and no computed heading. It's `isolating` like a script
 // page (edits and selections stay within it), skipped by page numbering
-// (see pageIndexAt), and never auto-paginated. Rare by design — a place to
+// (see pageGroups.ts), and never auto-paginated. Rare by design — a place to
 // drop a cover blurb, a letter, an aside — so it has no node view chrome; the
 // sheet look is pure CSS.
 
@@ -92,6 +92,14 @@ export const FreeformPageNode = Node.create({
 
 // --- page -----------------------------------------------------------------
 
+function panelCountOf(page: PMNode): number {
+  let count = 0;
+  page.forEach((child) => {
+    if (child.type.name === "panel") count++;
+  });
+  return count;
+}
+
 export const PageNode = Node.create({
   name: "page",
   content: "(note|panel)*",
@@ -107,6 +115,15 @@ export const PageNode = Node.create({
         parseHTML: (el) => el.getAttribute("data-manual-break") === "true",
         renderHTML: (attrs) =>
           attrs.manualBreak ? { "data-manual-break": "true" } : {},
+      },
+      // A continuation sheet: overflow from the comic page before it, created
+      // by auto-pagination. It takes no page number, shows a small
+      // "PAGE FIVE (cont.)" label instead of the heading, and continues the
+      // page's panel numbering. Persisted as Page.kind CONTINUED.
+      continued: {
+        default: false,
+        parseHTML: (el) => el.getAttribute("data-continued") === "true",
+        renderHTML: (attrs) => (attrs.continued ? { "data-continued": "true" } : {}),
       },
     };
   },
@@ -130,10 +147,18 @@ export const PageNode = Node.create({
 
       const render = () => {
         const pos = typeof getPos === "function" ? getPos() : undefined;
-        const pageIndex = typeof pos === "number" ? pageIndexAt(editor.state, pos) : 0;
-        const panelCount = panelCountInPage(current);
-        const headingText = `${toPageWordNumber(pageIndex + 1)} (${panelCount} Panel${panelCount === 1 ? "" : "s"})`;
+        const info = typeof pos === "number" ? sheetInfoAt(editor.state, pos) : null;
+        const pageNo = info?.pageNo ?? 1;
+        const isCont = info?.kind === "cont";
+        // A continuation gets a small label up in the top margin rather than the
+        // full heading, so it reads as "more of page five" at a glance. The head
+        // sheet's heading counts panels across all of the page's sheets.
+        const headingText = isCont
+          ? contLabelText(pageNo)
+          : pageHeadingText(pageNo, info?.groupPanels ?? panelCountOf(current));
         if (heading.textContent !== headingText) heading.textContent = headingText;
+        dom.classList.toggle("sx-page--cont", isCont);
+        heading.classList.toggle("sx-page-cont-label", isCont);
       };
       render();
 

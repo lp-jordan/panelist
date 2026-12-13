@@ -192,6 +192,9 @@ model ImportedPage {
 enum PageKind {
   SCRIPT
   BLANK
+  // A continuation sheet: overflow from the SCRIPT page before it. It takes no
+  // page number and isn't counted as a page (page counts filter kind SCRIPT).
+  CONTINUED
 }
 
 model Page {

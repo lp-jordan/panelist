@@ -1,5 +1,6 @@
 import type { EditorState } from "@tiptap/pm/state";
 import type { Node as PMNode } from "@tiptap/pm/model";
+import { describeSheets, sheetsFromPM, type SheetInfo } from "./pageGroups";
 
 // Position immediately before the nearest ancestor of `typeName` containing `pos`, or null.
 export function findAncestorPos(state: EditorState, pos: number, typeName: string): number | null {
@@ -23,7 +24,8 @@ export function findAncestorNode(state: EditorState, pos: number, typeName: stri
 }
 
 // 1-based panel number: how many `panel`-type siblings precede (and include)
-// the panel starting at `panelPos`, within its parent `page`.
+// the panel starting at `panelPos` within its sheet, plus the panels on earlier
+// sheets of the same comic page — so numbering runs on across continuations.
 export function panelNumberAt(state: EditorState, panelPos: number): number {
   const $pos = state.doc.resolve(panelPos);
   const parent = $pos.parent;
@@ -32,19 +34,16 @@ export function panelNumberAt(state: EditorState, panelPos: number): number {
   for (let i = 0; i <= index && i < parent.childCount; i++) {
     if (parent.child(i).type.name === "panel") count++;
   }
-  return count;
+  const info = describeSheets(sheetsFromPM(state.doc))[$pos.index(0)];
+  return count + (info?.panelOffset ?? 0);
 }
 
-// 0-based index of the script page starting at `pagePos`, counting only
-// `page` nodes — freeform (blank) pages sit at the top level too but are
-// skipped by numbering, so they don't advance the page count.
-export function pageIndexAt(state: EditorState, pagePos: number): number {
+// Numbering facts for the top-level sheet starting at `pagePos`: its comic page
+// number, whether it's a continuation, and its page's panel total. Blank pages
+// and continuations don't advance the page count (see pageGroups.ts).
+export function sheetInfoAt(state: EditorState, pagePos: number): SheetInfo | null {
   const childIndex = state.doc.resolve(pagePos).index();
-  let count = 0;
-  for (let i = 0; i < childIndex; i++) {
-    if (state.doc.child(i).type.name === "page") count++;
-  }
-  return count;
+  return describeSheets(sheetsFromPM(state.doc))[childIndex] ?? null;
 }
 
 export function panelCountInPage(pageNode: PMNode): number {

@@ -11,8 +11,11 @@ import {
   endPanelFromEmptyLine,
   mergeTextElementBackward,
   nudgeNodeAt,
+  deleteSheetAndFocus,
+  movePage,
 } from "./commands";
 import { findAncestorPos } from "./positions";
+import { describeSheets, pageUnits, sheetsFromPM, unitIndexOf } from "./pageGroups";
 
 // Tab cycles a line through these in order. "dialogue" is the only one that
 // carries a character name; the rest are fixed labels. Order matches how a
@@ -214,7 +217,7 @@ export const ScriptKeymap = Extension.create({
         // It's the page's only content, so the page goes with it — unless
         // it's the last page, which would leave nowhere to type.
         if (state.doc.childCount <= 1) return false;
-        return deleteRangeAndFocusNear(editor, pagePos, pagePos + pageNode.nodeSize, -1);
+        return deleteSheetAndFocus(editor, pagePos);
       },
 
       // Highlight whole panels across the isolating boundaries a plain
@@ -262,6 +265,11 @@ function moveCurrentPage(editor: import("@tiptap/core").Editor, direction: -1 | 
     findAncestorPos(state, state.selection.$from.pos, "page") ??
     findAncestorPos(state, state.selection.$from.pos, "freeformPage");
   if (pos == null) return true;
-  moveSibling(editor, pos, direction);
+  // Move by whole pages (a comic page with its continuation sheets), the same
+  // units the outline reorders, so a continuation never gets split off.
+  const units = pageUnits(describeSheets(sheetsFromPM(state.doc)));
+  const from = unitIndexOf(units, state.doc.resolve(pos).index());
+  if (from < 0) return true;
+  movePage(editor, from, from + direction);
   return true;
 }

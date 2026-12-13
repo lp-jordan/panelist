@@ -629,6 +629,22 @@
   margin-bottom: 1rem;
 }
 
+/* A continuation sheet swaps the heading for a small label up in the top-right
+   margin, so it reads as "more of page five" at a glance and its panels start
+   right at the top of the writing area. Absolutely placed (the sheet is
+   position:relative), so it takes no room from the text. */
+.sx-page-heading.sx-page-cont-label {
+  position: absolute;
+  top: 0.5in;
+  right: 1in;
+  margin: 0;
+  font-size: 0.8em;
+  line-height: 1.2;
+  font-weight: bold;
+  text-decoration: none;
+  opacity: 0.6;
+}
+
 .sx-page-body {
   display: block;
 }
@@ -1424,6 +1440,12 @@
     min-height: 0;
   }
 
+  /* Tracks the narrower padding so the label stays in the margin. */
+  .sx-page-heading.sx-page-cont-label {
+    top: 0.2in;
+    right: 0.5in;
+  }
+
   .sx-editor {
     --sx-tab: 1.35in;
   }
@@ -1465,6 +1487,13 @@
 
   /* Separate pages with a hairline instead of a floating sheet edge — between
      any two adjacent sheets, script or blank (freeform), in either order. */
+  /* No margin to float in on a phone: the label sits in the flow, right-aligned. */
+  .sx-page-heading.sx-page-cont-label {
+    position: static;
+    text-align: right;
+    margin-bottom: 0.5rem;
+  }
+
   .sx-page + .sx-page,
   .sx-page + .sx-freeform-page,
   .sx-freeform-page + .sx-page,
