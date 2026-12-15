@@ -5,6 +5,7 @@ import { getCurrentUser, assertScriptOwner, assertProjectAccess } from "@/lib/da
 import { prisma } from "@/lib/prisma";
 import { writeScriptPages } from "@/lib/editor/persist";
 import { type JSONNode } from "@/lib/editor/serialize";
+import { speakerName } from "@/lib/speaker";
 
 export async function saveScriptContent(scriptId: string, doc: JSONNode) {
   const user = await getCurrentUser();
@@ -45,7 +46,7 @@ export async function updateScriptMeta(
 export async function addCastMemberFromEditor(projectId: string, name: string) {
   const user = await getCurrentUser();
   await assertProjectAccess(projectId, user.id);
-  const trimmed = name.trim();
+  const trimmed = speakerName(name);
   if (!trimmed) return;
 
   const existing = await prisma.castMember.findFirst({

@@ -27,6 +27,7 @@ import { EditorContextMenu } from "./EditorContextMenu";
 import { FormatSheet } from "./FormatSheet";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import "./script-editor.css";
+import { speakerName } from "@/lib/speaker";
 
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 
@@ -330,7 +331,9 @@ export function ScriptEditor({
   });
 
   const ensureCastName = useCallback(
-    (name: string) => {
+    (cue: string) => {
+      const name = speakerName(cue);
+      if (!name) return;
       const key = name.toLowerCase();
       if (knownNames.current.has(key)) return;
       knownNames.current.add(key);

@@ -3,6 +3,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import { sheetInfoAt, panelNumberAt, findAncestorPos } from "./positions";
 import { contLabelText, pageHeadingText } from "./pageGroups";
 import { deleteRangeAndFocusNear, endPanelFromEmptyLine } from "./commands";
+import { speakerName } from "../speaker";
 
 // These node views are plain DOM, not React. The panel/line labels ("Panel 1:",
 // "SFX:") and the character-name field used to be React components, but deleting
@@ -409,8 +410,9 @@ export const TextElementNode = Node.create({
       // names ("B", "BO") never pollute the cast.
       const commit = (raw: string) => {
         syncAttr(raw);
-        const trimmed = raw.trim();
-        if (trimmed) castStorage(editor).ensure(trimmed);
+        // "BONE (OFF)" remembers BONE: delivery tags aren't a new character.
+        const name = speakerName(raw);
+        if (name) castStorage(editor).ensure(name);
       };
 
       if (input && sizer) {
