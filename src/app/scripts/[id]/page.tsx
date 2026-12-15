@@ -7,6 +7,7 @@ import { ScriptReadView } from "@/components/reference/ScriptReadView";
 // The read view reuses the print sheet geometry; its `.px-*` styles are inert
 // on the editor render (which doesn't use those classes).
 import "./print/print.css";
+import { speakerName } from "@/lib/speaker";
 
 export default async function ScriptPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
@@ -147,8 +148,20 @@ export default async function ScriptPage({ params }: { params: Promise<{ id: str
       // The date field wants a yyyy-mm-dd string; hand it the ISO day.
       draftDate={script.draftDate.toISOString().slice(0, 10)}
       initialDoc={doc}
-      initialCastNames={castMembers.map((c) => c.name)}
+      initialCastNames={castNames(castMembers.map((c) => c.name))}
       scratchpad={script.scratchpad}
     />
   );
+}
+
+// Cast names for autocomplete, one per character. Older cues like "BONE (OFF)"
+// were saved to the cast as names of their own; fold them into BONE.
+function castNames(names: string[]): string[] {
+  const seen = new Map<string, string>();
+  for (const raw of names) {
+    const name = speakerName(raw);
+    const key = name.toLowerCase();
+    if (name && !seen.has(key)) seen.set(key, name);
+  }
+  return [...seen.values()];
 }

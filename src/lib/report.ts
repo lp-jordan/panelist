@@ -1,5 +1,6 @@
 import type { JSONNode } from "@/lib/editor/serialize";
 import { describeSheets, sheetsFromJSON } from "@/lib/editor/pageGroups";
+import { speakerName } from "./speaker";
 
 // Read-only analytics computed from a script's Tiptap document JSON (the same
 // shape scriptToDocJSON produces). Pure and dependency-free so it can run on the
@@ -123,8 +124,9 @@ export function computeScriptReport(doc: JSONNode): ScriptReport {
           pageDialogueLines += 1;
           dialogueWords += words;
           // Cues are case- and spacing-insensitive ("fIELDS" and "FIELDS" are the
-          // same character); shown in caps, as cues read in the script.
-          const name = String(el.attrs?.character ?? "").trim().replace(/\s+/g, " ").toUpperCase() || "(unnamed)";
+          // same character) and ignore delivery tags ("BONE (OFF)" is BONE);
+          // shown in caps, as cues read in the script.
+          const name = speakerName(String(el.attrs?.character ?? "")).toUpperCase() || "(unnamed)";
           let stat = charMap.get(name);
           if (!stat) {
             stat = { name, lines: 0, words: 0, panels: 0, pages: 0, firstPage: scriptPageNo, lastPage: scriptPageNo, _pages: new Set(), _panels: new Set() };
